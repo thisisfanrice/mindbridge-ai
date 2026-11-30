@@ -95,6 +95,123 @@ async function callExternalAPI(apiUrl, payload, stageName) {
   return response.json();
 }
 
+// 共用 AI Provider 呼叫器
+// 支援：gemini、azure、openai
+async function callChatCompletion(messages, stageName = "AI") {
+  const provider = (
+    process.env.AI_PROVIDER || "gemini"
+  ).toLowerCase();
+
+  let apiUrl = "";
+  let apiKey = "";
+  let model = "";
+  let headers = {};
+
+  // 1. Gemini
+  if (provider === "gemini") {
+    apiUrl =
+      "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+
+    apiKey = process.env.GEMINI_API_KEY;
+    model = process.env.GEMINI_MODEL;
+
+    headers = {
+      Authorization: `Bearer ${apiKey}`,
+    };
+  }
+
+  // 2. Azure OpenAI
+  else if (provider === "azure") {
+    const endpoint =
+      process.env.AZURE_OPENAI_ENDPOINT;
+
+    if (!endpoint) {
+      throw new Error(
+        "Missing azure API configuration: AZURE_OPENAI_ENDPOINT"
+      );
+    }
+
+    apiUrl =
+      `${endpoint.replace(/\/+$/, "")}/openai/v1/chat/completions`;
+
+    apiKey = process.env.AZURE_OPENAI_API_KEY;
+
+    // Azure 這裡填的是模型部署名稱
+    model = process.env.AZURE_OPENAI_MODEL;
+
+    headers = {
+      "api-key": apiKey,
+    };
+  }
+
+  // 3. OpenAI
+  else if (provider === "openai") {
+    apiUrl =
+      "https://api.openai.com/v1/chat/completions";
+
+    apiKey = process.env.OPENAI_API_KEY;
+    model = process.env.OPENAI_MODEL;
+
+    headers = {
+      Authorization: `Bearer ${apiKey}`,
+    };
+  }
+
+  else {
+    throw new Error(
+      `Unsupported AI_PROVIDER: ${provider}`
+    );
+  }
+
+  if (!apiKey || !model || !apiUrl) {
+    throw new Error(
+      `Missing ${provider} API configuration`
+    );
+  }
+
+  const response = await fetch(apiUrl, {
+    method: "POST",
+
+    headers: {
+      "Content-Type": "application/json",
+      ...headers,
+    },
+
+    body: JSON.stringify({
+      model,
+      messages,
+    }),
+  });
+
+  if (!response.ok) {
+    // 不把 API Key 或完整請求內容寫進錯誤訊息
+    const errorText = await response.text();
+
+    console.error(
+      `${stageName} API error:`,
+      response.status,
+      errorText.slice(0, 500)
+    );
+
+    throw new Error(
+      `${stageName} API failed: ${response.status}`
+    );
+  }
+
+  const data = await response.json();
+
+  const content =
+    data?.choices?.[0]?.message?.content;
+
+  if (typeof content !== "string") {
+    throw new Error(
+      `${stageName} API returned invalid content`
+    );
+  }
+
+  return content;
+}
+
 async function callStage1(payload) {
   if (AI_MODE === "demo") {
     return getDemoStage1();
@@ -170,4 +287,5 @@ module.exports = {
   callStage1,
   callStage2,
   callTutor,
+  callChatCompletion,
 };

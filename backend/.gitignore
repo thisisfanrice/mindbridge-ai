@@ -1,2 +1,5 @@
 node_modules/
 .env
+
+# Allow environment variable template
+!.env.example

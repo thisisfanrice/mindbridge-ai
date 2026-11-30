@@ -21,3 +21,6 @@ Thumbs.db
 *.local
 
 *.backup.js
+
+# Allow environment variable templates
+!.env.example
