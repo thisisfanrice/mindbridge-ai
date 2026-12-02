@@ -10,6 +10,10 @@ type StudyTask = {
     completed: boolean;
 };
 
+type TutorMessage = {
+    role: "user" | "assistant";
+    content: string;
+};
 
 type TutorCache = {
     version: 1;
@@ -21,6 +25,7 @@ type TutorCache = {
     tutorAnswer: string;
     aiMessage: string;
     aiQuestion: string;
+    tutorHistory: TutorMessage[];
     tutorStage: "idle" | "question" | "complete";
     tutorRound: 1 | 2;
     tutorDemoMode: boolean;
@@ -96,6 +101,14 @@ function readTutorCache(userId: string): TutorCache | null {
                 typeof data.aiQuestion === "string"
                     ? data.aiQuestion
                     : "",
+            tutorHistory: Array.isArray(data.tutorHistory)
+                ? data.tutorHistory.filter(
+                    (item: any) =>
+                        item &&
+                        (item.role === "user" || item.role === "assistant") &&
+                        typeof item.content === "string"
+                )
+                : [],
             tutorStage: stage as TutorCache["tutorStage"],
             tutorRound: data.tutorRound === 2 ? 2 : 1,
             tutorDemoMode: data.tutorDemoMode === true,
@@ -205,6 +218,7 @@ function Tutor() {
     const [submittedQuestion, setSubmittedQuestion] = useState("");
     const [submittedAnswer, setSubmittedAnswer] = useState("");
     const [tutorAnswer, setTutorAnswer] = useState("");
+    const [tutorHistory, setTutorHistory] = useState<TutorMessage[]>([]);
     const [microPracticeCompleted, setMicroPracticeCompleted] = useState(false);
     const [tutorStage, setTutorStage] = useState<"idle" | "question" | "complete">("idle");
     const [tutorRound, setTutorRound] = useState<1 | 2>(1);
@@ -236,6 +250,7 @@ function Tutor() {
         setSubmittedQuestion("");
         setSubmittedAnswer("");
         setTutorAnswer("");
+        setTutorHistory([]);
         setAiMessage("");
         setAiQuestion("");
         setTutorStage("idle");
@@ -349,6 +364,7 @@ function Tutor() {
             setTutorAnswer(cached.tutorAnswer);
             setAiMessage(cached.aiMessage);
             setAiQuestion(cached.aiQuestion);
+            setTutorHistory(cached.tutorHistory);
             setTutorStage(cached.tutorStage);
             setTutorRound(cached.tutorRound);
             setTutorDemoMode(cached.tutorDemoMode);
@@ -380,6 +396,7 @@ function Tutor() {
             tutorAnswer,
             aiMessage,
             aiQuestion,
+            tutorHistory,
             tutorStage,
             tutorRound,
             tutorDemoMode,
@@ -403,6 +420,7 @@ function Tutor() {
         tutorAnswer,
         aiMessage,
         aiQuestion,
+        tutorHistory,
         tutorStage,
         tutorRound,
         tutorDemoMode,
@@ -493,6 +511,18 @@ function Tutor() {
             if (requestId !== requestIdRef.current) return;
             setAiMessage(data.message);
             setAiQuestion(data.question);
+            setTutorHistory([
+                {
+                    role: "user",
+                    content: goal,
+                },
+                {
+                    role: "assistant",
+                    content: [data.message, data.question]
+                        .filter(Boolean)
+                        .join("\n"),
+                },
+            ]);
             setTutorDemoMode(data.demo_mode);
             setPostureState(data.posture_state);
             setTutorRound(1);
@@ -513,6 +543,14 @@ function Tutor() {
     const submitTutorAnswer = async () => {
         const answer = tutorAnswer.trim();
         if (!answer || tutorStage !== "question" || loading) return;
+
+        const historyWithAnswer: TutorMessage[] = [
+            ...tutorHistory,
+            {
+                role: "user",
+                content: answer,
+            },
+        ];
 
         stopListening();
         setLoading(true);
@@ -535,6 +573,7 @@ function Tutor() {
                         subject,
                         original_question: submittedQuestion,
                         tutor_question: aiQuestion,
+                        tutor_history: historyWithAnswer,
                     }),
                     signal: controller.signal,
                 }
@@ -556,6 +595,19 @@ function Tutor() {
             setTutorAnswer("");
             setAiMessage(data.message);
             setAiQuestion(data.question);
+            setTutorHistory((prev) => [
+                ...prev,
+                {
+                    role: "user",
+                    content: answer,
+                },
+                {
+                    role: "assistant",
+                    content: [data.message, data.question]
+                        .filter(Boolean)
+                        .join("\n"),
+                },
+            ]);
             setTutorDemoMode(data.demo_mode);
             setPostureState(data.posture_state);
 

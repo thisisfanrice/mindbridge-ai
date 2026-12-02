@@ -16,9 +16,26 @@ router.post("/", async (req, res) => {
             subject = "",
             original_question = "",
             tutor_question = "",
+            tutor_history = [],
         } = req.body;
 
         const normalizedMessage = normalizeText(message);
+        if (
+            !Array.isArray(tutor_history) ||
+            tutor_history.length > 20 ||
+            !tutor_history.every(
+                (item) =>
+                    item &&
+                    ["user", "assistant"].includes(item.role) &&
+                    typeof item.content === "string" &&
+                    item.content.length <= 4000
+            )
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid tutor history",
+            });
+        }
 
         if (!normalizedMessage) {
             return res.status(400).json({
@@ -48,6 +65,7 @@ router.post("/", async (req, res) => {
             subject: normalizeText(subject, 80),
             original_question: normalizeText(original_question),
             tutor_question: normalizeText(tutor_question),
+            tutor_history,
         };
 
         let tutorResponse = await callTutor(payload);

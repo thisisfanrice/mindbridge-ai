@@ -148,6 +148,15 @@ router.post("/", async (req, res) => {
       });
     }
 
+    const stage1Response = await callStage1({
+      mood_score: normalizedMood,
+      stress_score: normalizedStress,
+      sleep_score: normalizedSleep,
+      energy_score: normalizedEnergy,
+      journal_text: normalizedNote || "",
+      input_type: normalizedInputType,
+    });
+
     const result = await pool.query(
       `
         INSERT INTO daily_checkins (
@@ -248,6 +257,7 @@ router.post("/", async (req, res) => {
       ]
     );
 
+    /* 舊demo用
     const stage1Response = {
       safety_escalation: false,
       summary_state: "已收到今天的 Check-in。",
@@ -259,6 +269,7 @@ router.post("/", async (req, res) => {
       xai_reason:
         "根據今天的 Check-in 數值與你提供的文字內容進行初步整理。",
     };
+    */
 
     // 存 assistant 第一輪
     await pool.query(
