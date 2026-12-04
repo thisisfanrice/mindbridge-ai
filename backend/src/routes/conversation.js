@@ -195,6 +195,9 @@ router.post("/", async (req, res) => {
         const assistantContent = [
             aiResponse.message,
             aiResponse.question,
+            actionText
+                ? `現在可以做的一件小事：\n${actionText}`
+                : "",
         ]
             .filter(Boolean)
             .join("\n");
@@ -317,14 +320,27 @@ router.get("/current", async (req, res) => {
 
         let message = "";
         let question = "";
+        let actionText = "";
 
         if (lastAssistant && typeof lastAssistant.content === "string") {
             const content = lastAssistant.content.trim();
+            const actionMarker = "現在可以做的一件小事：";
+            const actionIndex = content.indexOf(actionMarker);
 
             if (
-                conversation.conversation_end === true ||
-                conversation.safety_escalation === true
+                conversation.conversation_end === true &&
+                conversation.safety_escalation !== true
             ) {
+                if (actionIndex !== -1) {
+                    message = content.slice(0, actionIndex).trim();
+                    actionText = content
+                        .slice(actionIndex + actionMarker.length)
+                        .trim();
+                } else {
+                    // 舊對話沒有儲存微行動標記時，只還原原本的訊息。
+                    message = content;
+                }
+            } else if (conversation.safety_escalation === true) {
                 message = content;
             } else {
                 const parts = content
@@ -341,13 +357,7 @@ router.get("/current", async (req, res) => {
             }
         }
 
-        const demoMode = process.env.AI_MODE !== "external";
-        const actionText =
-            demoMode &&
-            conversation.conversation_end === true &&
-            conversation.safety_escalation !== true
-                ? getDemoFinalResponse().action_text
-                : "";
+        const demoMode = process.env.AI_MODE !== "api";
 
         return res.status(200).json({
             success: true,

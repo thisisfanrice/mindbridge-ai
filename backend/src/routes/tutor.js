@@ -1,6 +1,6 @@
 const express = require("express");
 const router = express.Router();
-const { callTutor } = require("../services/aiClient");
+const { callTutor, callStudyPlan } = require("../services/aiClient");
 
 function normalizeText(value, maxLength = 4000) {
     if (typeof value !== "string") return "";
@@ -17,6 +17,7 @@ router.post("/", async (req, res) => {
             original_question = "",
             tutor_question = "",
             tutor_history = [],
+            tutor_round = 0,
         } = req.body;
 
         const normalizedMessage = normalizeText(message);
@@ -58,6 +59,18 @@ router.post("/", async (req, res) => {
             });
         }
 
+        // 最多讓學生回答4次
+        if (
+            !Number.isInteger(tutor_round) ||
+            tutor_round < 0 ||
+            tutor_round > 4
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "tutor_round must be an integer between 0 and 4",
+            });
+        }
+
         const payload = {
             message: normalizedMessage,
             input_type,
@@ -66,6 +79,7 @@ router.post("/", async (req, res) => {
             original_question: normalizeText(original_question),
             tutor_question: normalizeText(tutor_question),
             tutor_history,
+            tutor_round,
         };
 
         let tutorResponse = await callTutor(payload);
@@ -107,6 +121,7 @@ router.post("/", async (req, res) => {
             }
         }
 
+
         return res.status(200).json({
             success: true,
             message:
@@ -121,19 +136,93 @@ router.post("/", async (req, res) => {
                         : "",
             conversation_end:
                 tutorResponse.conversation_end === true,
+
+            learning_summary: {
+                understood:
+                    typeof tutorResponse.learning_summary?.understood === "string"
+                        ? tutorResponse.learning_summary.understood
+                        : "",
+                needs_clarification:
+                    typeof tutorResponse.learning_summary?.needs_clarification === "string"
+                        ? tutorResponse.learning_summary.needs_clarification
+                        : "",
+            },
+
+            micro_practice: {
+                question:
+                    typeof tutorResponse.micro_practice?.question === "string"
+                        ? tutorResponse.micro_practice.question
+                        : "",
+                goal:
+                    typeof tutorResponse.micro_practice?.goal === "string"
+                        ? tutorResponse.micro_practice.goal
+                        : "",
+                hint:
+                    typeof tutorResponse.micro_practice?.hint === "string"
+                        ? tutorResponse.micro_practice.hint
+                        : "",
+            },
+
             demo_mode:
                 tutorResponse.demo_mode === true,
             posture_state: "tutoring",
         });
     } catch (error) {
+        const apiStatusMatch =
+            typeof error?.message === "string"
+                ? error.message.match(/API failed: (\d{3})/)
+                : null;
+
+        const apiStatus = apiStatusMatch
+            ? Number(apiStatusMatch[1])
+            : null;
+
+        const isTemporaryError =
+            [429, 502, 503, 504].includes(apiStatus);
+
         console.error(
             "Tutor error:",
-            error && error.code ? error.code : "internal"
+            apiStatus
+                ? `AI API ${apiStatus}`
+                : error?.message || "internal"
         );
+
+        return res.status(
+            isTemporaryError ? 503 : 500
+        ).json({
+            success: false,
+            message: isTemporaryError
+                ? "AI service is temporarily unavailable. Please try again later."
+                : "Unable to process tutor request",
+        });
+    }
+});
+
+router.post("/plan", async (req, res) => {
+    try {
+        const goal = normalizeText(req.body.goal, 500);
+        const subject = normalizeText(req.body.subject, 100);
+
+        if (!goal) {
+            return res.status(400).json({
+                success: false,
+                message: "請先輸入學習目標。",
+            });
+        }
+
+        const result = await callStudyPlan({ goal, subject });
+
+        return res.json({
+            success: true,
+            tasks: result.tasks,
+            demo_mode: result.demo_mode,
+        });
+    } catch (error) {
+        console.error("Study Plan error:", error.message);
 
         return res.status(500).json({
             success: false,
-            message: "Unable to process tutor request",
+            message: "目前無法產生學習計畫，請稍後再試。",
         });
     }
 });

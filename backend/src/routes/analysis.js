@@ -1,6 +1,6 @@
 const express = require("express");
 const pool = require("../db");
-
+const { callInsight } = require("../services/aiClient");
 const router = express.Router();
 
 function isValidNumber(value) {
@@ -497,9 +497,12 @@ router.post("/", async (req, res) => {
     recentRecords = historyResult.rows;
     completedDays = recentRecords.length;
     const average = (field) => {
-      const values = recentRecords.map(r => r[field]).filter(
-        value => typeof value === "number" && Number.isFinite(value)
-      );
+      const values = recentRecords
+        .map((record) => record[field])
+        .filter((value) => value !== null && value !== undefined && value !== "")
+        .map(Number)
+        .filter((value) => Number.isFinite(value));
+
       return values.length
         ? values.reduce((sum, value) => sum + value, 0) / values.length
         : null;
@@ -556,6 +559,10 @@ router.post("/", async (req, res) => {
       profile
     );
 
+    const ruleResults = [
+      baseAnalysis.xaiReason,
+    ];
+
     /*
      * 注意：
      * 這不是心理疾病或危機預測。
@@ -584,16 +591,56 @@ router.post("/", async (req, res) => {
     const attributionText =
       await buildAttributionText(userId);
 
+    // 預設使用原本的規則式分析，作為備援
+    let insightText = personalized.insightText;
+    let actionText = personalized.actionText;
+
+    // 呼叫 Gemini 產生個人化 Insight
+    try {
+      const aiInsight = await callInsight({
+        analysis: {
+          completedDays,
+          averageMood,
+          averageStress,
+          averageSleep,
+          ruleResults,
+        },
+
+        attributionText,
+
+        profile: profile.allow_profile_personalization
+          ? {
+            companionStyle: profile.companion_style,
+            copingMethods: profile.coping_methods,
+            stressSources: profile.stress_sources,
+            userTarget: profile.user_target,
+          }
+          : {},
+      });
+
+      // Gemini 有成功產生內容才取代原本結果
+      if (aiInsight.insight_text) {
+        insightText = aiInsight.insight_text;
+      }
+
+      if (aiInsight.action_text) {
+        actionText = aiInsight.action_text;
+      }
+    } catch (error) {
+      console.error(
+        "Insight AI fallback:",
+        error.message
+      );
+    }
+
     return res.status(200).json({
       success: true,
 
       summaryState,
 
-      insightText:
-        personalized.insightText,
+      insightText,
 
-      actionText:
-        personalized.actionText,
+      actionText,
 
       xaiReason:
         personalized.xaiReason,
@@ -615,7 +662,7 @@ router.post("/", async (req, res) => {
        * 等下一步前端改完再移除也行。
        */
       summary:
-        personalized.insightText,
+        insightText,
     });
   } catch (error) {
     console.error("Analysis error:", error.code || "internal");

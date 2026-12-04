@@ -1,6 +1,7 @@
 const { Pool } = require("pg");
 
 const isProduction = process.env.NODE_ENV === "production";
+const sslMode = (process.env.PGSSLMODE || "").toLowerCase();
 
 const pool = new Pool({
   host: process.env.PGHOST,
@@ -10,7 +11,7 @@ const pool = new Pool({
   password: process.env.PGPASSWORD,
 
   // Neon 線上連線需要 SSL；本機 PostgreSQL 不需要
-  ssl: isProduction
+  ssl: isProduction || sslMode === "require"
     ? {
         rejectUnauthorized: false,
       }

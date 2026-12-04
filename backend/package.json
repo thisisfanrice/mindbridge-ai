@@ -4,9 +4,16 @@
     "start": "node src/app.js"
   },
   "dependencies": {
+    "chartjs-node-canvas": "^5.0.0",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
+    "exceljs": "^4.4.0",
     "express": "^5.2.1",
     "pg": "^8.23.0"
+  },
+  "overrides": {
+    "exceljs": {
+      "uuid": "11.1.1"
+    }
   }
 }

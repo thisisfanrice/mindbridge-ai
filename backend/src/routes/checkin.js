@@ -219,15 +219,20 @@ router.post("/", async (req, res) => {
     const conversationResult = await pool.query(
       `
   INSERT INTO conversations (
-    user_id,
-    checkin_id,
-    conversation_end,
-    safety_escalation
-  )
-  VALUES ($1, $2, false, false)
-  RETURNING conversation_id
+  user_id,
+  checkin_id,
+  conversation_end,
+  safety_escalation
+)
+VALUES ($1, $2, $3, $4)
+RETURNING conversation_id
   `,
-      [checkin.user_id, checkin.checkin_id]
+      [
+        checkin.user_id,
+        checkin.checkin_id,
+        stage1Response.conversation_end === true,
+        stage1Response.safety_escalation === true,
+      ]
     );
 
     const conversationId =

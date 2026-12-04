@@ -8,6 +8,24 @@ function normalizeQuestion(value) {
   return question ? `${question}？` : "";
 }
 
+// 判斷使用者是否明確表示想結束反思對話
+function userWantsToEndReflection(value) {
+  if (typeof value !== "string") return false;
+
+  const stopPhrases = [
+    "我想結束",
+    "我想停止",
+    "結束對話",
+    "停止對話",
+    "不想繼續",
+    "先到這裡",
+    "就到這裡",
+    "先停止反思"
+  ];
+
+  return stopPhrases.some((phrase) => value.includes(phrase));
+}
+
 function getDemoStage1() {
   return {
     safety_escalation: false,
@@ -169,33 +187,53 @@ async function callChatCompletion(messages, stageName = "AI") {
     );
   }
 
-  const response = await fetch(apiUrl, {
-    method: "POST",
+  let response;
+  let errorText = "";
 
-    headers: {
-      "Content-Type": "application/json",
-      ...headers,
-    },
+  const maxAttempts = 3;
+  const retryableStatuses = [429, 502, 503, 504];
 
-    body: JSON.stringify({
-      model,
-      messages,
-    }),
-  });
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    response = await fetch(apiUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...headers,
+      },
+      body: JSON.stringify({
+        model,
+        messages,
+      }),
+    });
 
-  if (!response.ok) {
-    // 不把 API Key 或完整請求內容寫進錯誤訊息
-    const errorText = await response.text();
+    if (response.ok) {
+      break;
+    }
 
-    console.error(
-      `${stageName} API error:`,
-      response.status,
-      errorText.slice(0, 500)
+    errorText = await response.text();
+
+    if (
+      !retryableStatuses.includes(response.status) ||
+      attempt === maxAttempts
+    ) {
+      console.error(
+        `${stageName} API error:`,
+        response.status,
+        errorText.slice(0, 500)
+      );
+
+      throw new Error(
+        `${stageName} API failed: ${response.status}`
+      );
+    }
+
+    const delay = 1500 * attempt;
+
+    console.warn(
+      `${stageName} API returned ${response.status}. Retrying in ${delay}ms (${attempt}/${maxAttempts - 1})`
     );
 
-    throw new Error(
-      `${stageName} API failed: ${response.status}`
-    );
+    await new Promise((resolve) => setTimeout(resolve, delay));
   }
 
   const data = await response.json();
@@ -282,7 +320,8 @@ async function callStage1(payload) {
   }
 
   const safetyEscalation = data.safety_escalation === true;
-  const conversationEnd = data.conversation_end === true;
+  const conversationEnd =
+    safetyEscalation || data.conversation_end === true;
 
   return {
     safety_escalation: safetyEscalation,
@@ -298,8 +337,6 @@ async function callStage1(payload) {
     demo_mode: false
   };
 }
-
-
 
 async function callStage2(payload) {
   // 1. Demo 模式維持原本固定回覆
@@ -323,6 +360,14 @@ async function callStage2(payload) {
 7. 回應應自然、簡潔，避免制式化語氣。
 
 目前對話輪數：${payload.conversation_turn ?? 0}
+
+對話輪數控制規則：
+1. 第 1 輪：了解使用者目前面臨的壓力來源，提出一個深入探索的問題。
+2. 第 2 輪：根據使用者的回答，協助其釐清感受、想法或可能的應對方式，提出一個問題。
+3. 第 3 輪：必須結束對話，不得再提出問題。請根據前面的完整對話，簡短整理使用者的壓力來源、想法及已找到的應對方向，並提供 1～2 個具體、容易執行的微行動。
+4. 第 3 輪必須設定 conversation_end 為 true、question 為空字串，並在 action_text 提供微行動。
+5. 如果使用者在前面輪次已經清楚表達想結束對話，也可以提前收斂，不必勉強延長對話。
+6. 如果觸發安全升級，安全處理優先於一般輪數規則，不得提供一般性的微行動。
 
 請只輸出 JSON，不要加入 Markdown 或其他文字。
 
@@ -386,21 +431,67 @@ async function callStage2(payload) {
     throw new Error("Stage 2 returned invalid response format");
   }
 
-  // 7. 整理成原本 conversation.js 使用的格式
-  const conversationEnd = data.conversation_end === true;
 
+  // 依照反思對話輪數，強制執行對話規則
+  const conversationTurn = Number(payload.conversation_turn ?? 0);
+  const safetyEscalation = data.safety_escalation === true;
+
+  // 檢查使用者是否明確表示想結束對話
+  const userRequestedEnd = userWantsToEndReflection(
+    payload.user_message
+  );
+
+  // 1. 先決定最終對話狀態
+  let conversationEnd = data.conversation_end === true;
+
+  if (safetyEscalation) {
+    // 安全升級優先：立即結束一般反思
+    conversationEnd = true;
+  } else if (userRequestedEnd || conversationTurn >= 3) {
+    // 使用者想提前結束，或已達第三輪
+    conversationEnd = true;
+  } else if (conversationTurn === 1 || conversationTurn === 2) {
+    // 第一、二輪原則上必須繼續
+    conversationEnd = false;
+  }
+
+  // 2. 根據最終狀態決定下一個問題
+  let question = data.question;
+
+  if (conversationEnd) {
+    question = "";
+  } else if (!question.trim()) {
+    // AI 沒有提供問題時，使用預設問題
+    question =
+      conversationTurn === 1
+        ? "當你想到這件事情時，最讓你在意或感到困擾的是什麼？"
+        : "如果先不急著解決所有事情，你覺得現在最需要替自己留下一點什麼空間？";
+  }
+
+  // 3. 整理微行動
+  let actionText =
+    typeof data.action_text === "string"
+      ? data.action_text.trim()
+      : "";
+
+  if (safetyEscalation) {
+    // 安全升級時不提供一般性的微行動
+    actionText = "";
+  } else if (conversationEnd && !actionText) {
+    // 正常結束但 AI 漏掉微行動時，提供安全的預設內容
+    actionText =
+      "花 5 分鐘，把目前最困擾你的一件事寫下來，再想一個現在做得到的最小步驟。";
+  }
+
+  // 4. 整理成原本 conversation.js 使用的格式
   return {
-    safety_escalation: data.safety_escalation === true,
+    safety_escalation: safetyEscalation,
     message: data.message.trim(),
-    question:
-      conversationEnd || data.safety_escalation === true
-        ? ""
-        : normalizeQuestion(data.question),
+    question: conversationEnd
+      ? ""
+      : normalizeQuestion(question),
     conversation_end: conversationEnd,
-    action_text:
-      typeof data.action_text === "string"
-        ? data.action_text.trim()
-        : "",
+    action_text: actionText,
     xai_reason:
       typeof data.xai_reason === "string"
         ? data.xai_reason.trim()
@@ -408,9 +499,15 @@ async function callStage2(payload) {
     conversation_id: payload.conversation_id ?? null,
     demo_mode: false,
   };
+
 }
 
-
+function cleanAIText(text) {
+  return text
+    .replace(/&#x7D04;/gi, "約")
+    .replace(/&#x20;/gi, " ")
+    .trim();
+}
 
 async function callTutor(payload) {
   // 1. Demo 模式維持原本行為
@@ -421,8 +518,8 @@ async function callTutor(payload) {
   // 2. 根據目前教學階段，設定不同任務
   const stageInstructions = {
     start: "學生剛提出問題。先簡短回應學生的困難，再提出第一個引導問題。",
-    followup: "學生已回答第一個引導問題。根據學生的回答給予回饋，再提出第二個引導問題。",
-    followup2: "學生已回答第二個引導問題。整理本次學習重點，協助學生理解概念，結束本輪教學。"
+    followup: "學生已回答引導問題。根據完整對話與學生目前的回答，判斷理解程度。若尚未理解，繼續引導並提出下一個問題；若已理解，可以提前結束。",
+    followup2: "學生已達到最大回答次數。根據完整對話整理學習重點，結束本次教學並產生微練習。"
   };
 
   const systemPrompt = `
@@ -435,23 +532,84 @@ async function callTutor(payload) {
 4. 每次只提出一個清楚的引導問題。
 5. 不要編造題目中不存在的條件。
 6. 依照指定階段完成教學。
+7. 必須參考完整對話歷史，不可只根據學生最後一句話判斷理解程度。
+8. 不可在沒有足夠證據時，宣稱學生已經完全理解或學會。
+9. 所有 JSON 字串欄位的內容都必須使用純文字，不得使用 Markdown 格式。
+10. 數學公式使用一般文字與 Unicode 符號，不得使用 LaTeX 語法。
+11. 不得輸出 HTML Entity，應直接使用正常的中文字元。
+12. 數學符號請使用容易閱讀的形式，例如：
+    - x²，不要寫成 x^2
+    - √，不要使用 LaTeX 根號指令
+    - ±，不要使用 LaTeX 正負號指令
+    - 約，不要使用 HTML Entity。
+13. 不要在任何 JSON 字串欄位中使用 **、$、\\( 等格式標記。
 
 目前階段：${payload.stage}
 本階段任務：${stageInstructions[payload.stage]}
+學生目前是第 ${payload.tutor_round || 0} 次回答（最多 4 次）
 學科：${payload.subject || "未指定"}
 原始問題：${payload.original_question || payload.message}
 輸入方式：${payload.input_type}
 
 請只輸出 JSON，不要加入 Markdown 或其他文字。
-格式如下：
+固定輸出格式如下：
 {
   "message": "對學生的回應與引導說明",
   "question": "下一個引導問題；若教學結束則為空字串",
-  "conversation_end": false
+  "conversation_end": false,
+  "learning_summary": {
+    "understood": "",
+    "needs_clarification": ""
+  },
+  "micro_practice": {
+    "question": "",
+    "goal": "",
+    "hint": ""
+  }
 }
 
-如果目前階段是 followup2，conversation_end 必須為 true，question 必須為空字串。
+各階段輸出規則：
+
+【start】
+- 簡短回應學生的問題。
+- 提出第一個引導問題。
+- conversation_end 必須為 false。
+- learning_summary 和 micro_practice 的欄位維持空字串。
+
+【followup】
+- 根據完整對話歷史及學生目前的回答，判斷學生的理解程度。
+- 若學生已展現足夠的理解，可以提前結束教學。
+- 若學生尚未充分理解，給予回饋並提出下一個引導問題。
+- 每次只能提出一個引導問題。
+- 若決定繼續引導：
+  - conversation_end 必須為 false。
+  - learning_summary 和 micro_practice 的欄位維持空字串。
+- 若決定提前結束：
+  - conversation_end 必須為 true。
+  - question 必須為空字串。
+  - learning_summary 和 micro_practice 必須依照 followup2 的規則完整產生。
+
+【followup2】
+- 這代表學生已經回答第 4 次，必須結束教學。
+- 根據完整對話整理本次學習重點。
+- message：提供最後一輪教學回饋；若學生仍有錯誤，應溫和說明正確觀念。
+- question：必須為空字串。
+- conversation_end：必須為 true。
+- learning_summary：
+  - understood：整理學生在對話中已展現理解的概念。
+  - needs_clarification：指出仍需釐清或容易混淆的觀念；若沒有明顯問題，可以說明建議複習的重點。
+- micro_practice：
+  - question：根據原始問題與學生程度，設計一道具體、可作答的練習題。
+  - goal：說明這道題目希望學生練習什麼能力。
+  - hint：提供適度提示，但不要直接公布答案。
+
+注意：
+- 微練習必須與學生原本的學科及問題相關。
+- 題目難度應符合學生目前展現的程度。
+- 不要把原始題目直接複製成練習題。
+- 不要捏造學生曾經說過或理解的內容。
 `;
+
 
   // 3. 整理對話歷史
   const tutorHistory = Array.isArray(payload.tutor_history)
@@ -506,25 +664,228 @@ async function callTutor(payload) {
     throw new Error("Tutor returned invalid response format");
   }
 
+  // 最後一輪必須包含 AI 產生的觀念收斂與微練習
+  if (payload.stage === "followup2" || data.conversation_end === true) {
+    if (
+      !data.learning_summary ||
+      typeof data.learning_summary.understood !== "string" ||
+      typeof data.learning_summary.needs_clarification !== "string" ||
+      !data.micro_practice ||
+      typeof data.micro_practice.question !== "string" ||
+      typeof data.micro_practice.goal !== "string" ||
+      typeof data.micro_practice.hint !== "string"
+    ) {
+      throw new Error("Tutor returned invalid learning summary or micro practice");
+    }
+  }
+
+
   // 8. 整理成原本前端使用的格式
   const conversationEnd = payload.stage === "followup2"
     ? true
     : data.conversation_end;
 
   return {
-    message: data.message.trim(),
+    message: cleanAIText(data.message),
     question: conversationEnd
       ? ""
-      : normalizeQuestion(data.question),
+      : normalizeQuestion(cleanAIText(data.question)),
     conversation_end: conversationEnd,
+    learning_summary: conversationEnd
+      ? {
+        understood: cleanAIText(data.learning_summary.understood),
+        needs_clarification: cleanAIText(data.learning_summary.needs_clarification)
+      }
+      : {
+        understood: "",
+        needs_clarification: ""
+      },
+    micro_practice: conversationEnd
+      ? {
+        question: cleanAIText(data.micro_practice.question),
+        goal: cleanAIText(data.micro_practice.goal),
+        hint: cleanAIText(data.micro_practice.hint)
+      }
+      : {
+        question: "",
+        goal: "",
+        hint: ""
+      },
     demo_mode: false
   };
 }
 
+async function callStudyPlan(payload) {
+  const { goal, subject = "" } = payload;
+
+  if (AI_MODE === "demo") {
+    return {
+      tasks: [
+        { id: 1, text: `整理「${goal}」的已知條件與目前卡住的地方` },
+        { id: 2, text: "挑選一個最小的部分，嘗試解題或查閱課本" },
+        { id: 3, text: "用自己的話整理一個重點，記下下一個問題" },
+      ],
+      demo_mode: true,
+    };
+  }
+
+  const messages = [
+    {
+      role: "system",
+      content: `你是一位擅長協助學生規劃短時間學習任務的 AI 助教。
+請根據學生提供的科目與學習目標，規劃一份 15 分鐘學習計畫。
+
+規則：
+1. 必須拆成剛好 3 個步驟，每個步驟約 5 分鐘。
+2. 步驟要具體、簡單，而且能立即執行。
+3. 依照學生的目標安排，不要只給通用建議。
+4. 不要加入目標以外的學習內容。
+5. 只輸出 JSON，不要加入 Markdown 或其他文字。
+6. 所有步驟都必須使用純文字，不得使用 Markdown 格式。
+7. 數學公式使用一般文字與 Unicode 符號，不得使用 LaTeX 語法。
+8. 不得輸出 HTML Entity，例如 &#x7D04;。
+9. 數學符號請使用容易閱讀的形式，例如：
+   - x²，不要寫成 x^2
+   - √，不要寫成 \sqrt{}
+   - ±，不要寫成 \pm
+   - 約，不要寫成 &#x7D04;
+10. 不要使用 **、$、\\( 等格式標記。
+
+格式：
+{
+  "tasks": [
+    { "id": 1, "text": "第一個步驟" },
+    { "id": 2, "text": "第二個步驟" },
+    { "id": 3, "text": "第三個步驟" }
+  ]
+}`,
+    },
+    {
+      role: "user",
+      content: `科目：${subject || "未指定"}\n學習目標：${goal}`,
+    },
+  ];
+
+  const content = await callChatCompletion(messages, "Study Plan");
+
+  let result;
+  try {
+    result = JSON.parse(content);
+  } catch {
+    throw new Error("Study Plan returned invalid JSON");
+  }
+
+  if (
+    !result ||
+    !Array.isArray(result.tasks) ||
+    result.tasks.length !== 3 ||
+    result.tasks.some(task =>
+      !task ||
+      typeof task.text !== "string" ||
+      !task.text.trim()
+    )
+  ) {
+    throw new Error("Study Plan returned invalid task structure");
+  }
+
+  return {
+    tasks: result.tasks.map((task, index) => ({
+      id: index + 1,
+      text: task.text.trim(),
+    })),
+    demo_mode: false,
+  };
+}
+
+
+async function callInsight(payload) {
+  // Demo 模式不呼叫 Gemini，交由 analysis.js 使用原本的規則式結果
+  if (AI_MODE === "demo") {
+    return {
+      insight_text: "",
+      action_text: "",
+      demo_mode: true,
+    };
+  }
+
+  const systemPrompt = `
+你是一位溫和、客觀且具有同理心的身心狀態分析助手。
+
+你的任務是根據使用者近期的客觀紀錄、規則式分析結果與個人偏好，
+產生個人化的狀態整理與具體微行動。
+
+請遵守以下原則：
+1. 使用自然、溫暖的繁體中文。
+2. 必須以提供的數據與分析結果為依據，不得捏造資訊。
+3. 不得自行診斷心理疾病或推測使用者的心理狀態。
+4. 不得將關鍵字歸因或數據相關性描述成確定因果。
+5. 若紀錄天數不足，必須說明資料有限，不得推論長期趨勢。
+6. 數據欄位的意義必須正確：
+   - averageMood 是心情分數，範圍 1～6。
+   - averageStress 是壓力分數，範圍 1～10。
+   - averageSleep 是睡眠分數，範圍 1～10，不是睡眠時數。
+   - 不得將任何分數換算成小時或其他未提供的單位。
+7. 當 completedDays 較少時，必須明確提醒使用者目前紀錄有限，
+   這些數據只能反映目前已有的紀錄，不代表長期趨勢。
+8. insight_text：整理近期身心狀態，避免單純重複數字。
+9. action_text：提供 1～2 個具體、容易執行的微行動。
+10. 依照使用者偏好調整陪伴方式，但不得因此改變客觀分析結果。
+11. 若個人偏好資料不足，使用一般溫和且中性的表達。
+
+請只輸出 JSON，不要加入 Markdown 或其他說明：
+{
+  "insight_text": "...",
+  "action_text": "..."
+}
+`;
+
+  const userContent = {
+    analysis: payload.analysis ?? {},
+    attributionText: payload.attributionText ?? "",
+    profile: payload.profile ?? {},
+  };
+
+  const messages = [
+    { role: "system", content: systemPrompt },
+    {
+      role: "user",
+      content: JSON.stringify(userContent),
+    },
+  ];
+
+  const content = await callChatCompletion(
+    messages,
+    "Insight"
+  );
+
+  let data;
+
+  try {
+    data = JSON.parse(content);
+  } catch (error) {
+    console.error("Insight JSON parse error");
+    throw new Error("Insight returned invalid JSON");
+  }
+
+  if (
+    typeof data.insight_text !== "string" ||
+    typeof data.action_text !== "string"
+  ) {
+    throw new Error("Insight returned invalid response format");
+  }
+
+  return {
+    insight_text: data.insight_text.trim(),
+    action_text: data.action_text.trim(),
+    demo_mode: false,
+  };
+}
 
 module.exports = {
   callStage1,
   callStage2,
   callTutor,
+  callStudyPlan,
   callChatCompletion,
+  callInsight,
 };

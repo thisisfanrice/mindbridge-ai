@@ -7,7 +7,8 @@ async function testTutor() {
     console.log("開始測試 Tutor...\n");
 
     const result = await callTutor({
-        stage: "followup2",
+        stage: "followup",
+        tutor_round: 2,
         subject: "數學",
         original_question: "如果一元二次方程式 x² - 5x + 6 = 0，應該怎麼解？",
         message: "是 -2 和 -3。",

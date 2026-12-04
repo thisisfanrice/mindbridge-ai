@@ -276,6 +276,19 @@ function History() {
     const [loading, setLoading] =
         useState(true);
 
+    const [exportStartDate, setExportStartDate] =
+        useState(() => {
+            const date = new Date();
+            date.setDate(date.getDate() - 29);
+            return toLocalDateKey(date);
+        });
+
+    const [exportEndDate, setExportEndDate] =
+        useState(() => toLocalDateKey(new Date()));
+
+    const [exporting, setExporting] =
+        useState(false);
+
     const [message, setMessage] =
         useState("");
 
@@ -284,7 +297,10 @@ function History() {
 
     const [aiInsight, setAiInsight] =
         useState("");
-
+    {/* Insight這邊是否有需要加入微行動?還是socratic的微行動就好? 目前先不加入，但後端api已有寫好參數回傳
+    const [insightAction, setInsightAction] =
+        useState("");
+    */}
     const [xaiReason, setXaiReason] =
         useState("");
 
@@ -461,6 +477,10 @@ function History() {
                 data.summary ||
                 "目前沒有可顯示的分析結果。"
             );
+
+            {/* Insight這邊是否有需要加入微行動?還是socratic的微行動就好? 目前先不加入，但後端api已有寫好參數回傳
+            setInsightAction(data.actionText || "");
+            */}
 
             setXaiReason(
                 data.xaiReason || ""
@@ -875,6 +895,56 @@ function History() {
             );
         } finally {
             setLoading(false);
+        }
+    };
+
+    const handleExport = async () => {
+        if (!exportStartDate || !exportEndDate) {
+            setMessage("請選擇匯出日期範圍。");
+            return;
+        }
+
+        if (exportStartDate > exportEndDate) {
+            setMessage("開始日期不能晚於結束日期。");
+            return;
+        }
+
+        if (isRecordingDemo) {
+            setMessage("目前是展示模式，請切換至正式紀錄後再匯出。");
+            return;
+        }
+
+        try {
+            setExporting(true);
+            setMessage("");
+
+            const response = await fetch(
+                `/api/export?startDate=${exportStartDate}&endDate=${exportEndDate}`
+            );
+
+            if (!response.ok) {
+                const error = await response.json().catch(() => null);
+                throw new Error(error?.message || "Excel 匯出失敗，請稍後再試。");
+            }
+
+            const blob = await response.blob();
+            const url = window.URL.createObjectURL(blob);
+            const link = document.createElement("a");
+
+            link.href = url;
+            link.download = "MindBridge_Report.xlsx";
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+
+            window.URL.revokeObjectURL(url);
+            setMessage("Excel 報表已開始下載。");
+        } catch (error) {
+            setMessage(
+                error instanceof Error ? error.message : "Excel 匯出失敗。"
+            );
+        } finally {
+            setExporting(false);
         }
     };
 
@@ -1427,6 +1497,19 @@ function History() {
                                 </p>
                             </div>
 
+                            {/* Insight這邊是否有需要加入微行動?還是socratic的微行動就好? 目前先不加入，但後端api已有寫好參數回傳
+                            {insightAction && (
+                                <div className="rounded-2xl border border-emerald-100 bg-emerald-50/50 p-5">
+                                    <p className="text-xs font-semibold uppercase tracking-wide text-emerald-600">
+                                        今日微行動
+                                    </p>
+                                    <p className="mt-2 leading-7 text-slate-700">
+                                        {insightAction}
+                                    </p>
+                                </div>
+                            )}
+                            */}
+
                             {/* Socratic Reflection */}
                             {socraticDemoMode && (
                                 <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900">
@@ -1843,6 +1926,59 @@ function History() {
                         >
                             ＋ 今日 Check-in
                         </Link>
+                    </div>
+                    
+                    {/* Excel 報表匯出 */}
+                    <div className="mb-4 rounded-3xl bg-white p-5 shadow-sm ring-1 ring-slate-200 sm:p-6">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <h3 className="font-bold text-slate-900">
+                                    Excel 個人化身心狀態報表
+                                </h3>
+                                <p className="mt-1 text-sm text-slate-500">
+                                    匯出指定期間的 Check-in 紀錄與 AI 分析
+                                </p>
+                            </div>
+
+                            <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-600">
+                                Excel
+                            </span>
+                        </div>
+
+                        <div className="mt-5 flex flex-wrap items-end gap-4">
+                            <label className="flex flex-col gap-2 text-sm font-medium text-slate-600">
+                                開始日期
+                                <input
+                                    type="date"
+                                    value={exportStartDate}
+                                    onChange={(event) => setExportStartDate(event.target.value)}
+                                    className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-slate-700 outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100"
+                                />
+                            </label>
+
+                            <label className="flex flex-col gap-2 text-sm font-medium text-slate-600">
+                                結束日期
+                                <input
+                                    type="date"
+                                    value={exportEndDate}
+                                    onChange={(event) => setExportEndDate(event.target.value)}
+                                    className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-slate-700 outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100"
+                                />
+                            </label>
+
+                            <button
+                                type="button"
+                                onClick={handleExport}
+                                disabled={exporting || isRecordingDemo}
+                                className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                                {exporting ? "報表產生中..." : "下載 Excel 報表"}
+                            </button>
+                        </div>
+
+                        <p className="mt-3 text-xs leading-5 text-slate-400">
+                            僅匯出所選日期範圍內的正式紀錄，不包含展示資料。
+                        </p>
                     </div>
 
                     {displayRecords.length === 0 ? (

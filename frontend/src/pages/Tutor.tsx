@@ -15,6 +15,17 @@ type TutorMessage = {
     content: string;
 };
 
+type LearningSummary = {
+    understood: string;
+    needs_clarification: string;
+};
+
+type MicroPractice = {
+    question: string;
+    goal: string;
+    hint: string;
+};
+
 type TutorCache = {
     version: 1;
     userId: string;
@@ -25,14 +36,17 @@ type TutorCache = {
     tutorAnswer: string;
     aiMessage: string;
     aiQuestion: string;
+    learningSummary: LearningSummary;
+    microPractice: MicroPractice;
     tutorHistory: TutorMessage[];
     tutorStage: "idle" | "question" | "complete";
-    tutorRound: 1 | 2;
+    tutorRound: 1 | 2 | 3 | 4;
     tutorDemoMode: boolean;
     inputType: "text" | "voice";
     studyGoal: string;
     studyTasks: StudyTask[];
     planCompleted: boolean;
+    planDemoMode: boolean | null;
     microPracticeCompleted: boolean;
 };
 
@@ -101,6 +115,24 @@ function readTutorCache(userId: string): TutorCache | null {
                 typeof data.aiQuestion === "string"
                     ? data.aiQuestion
                     : "",
+            learningSummary:
+                data.learningSummary &&
+                    typeof data.learningSummary === "object"
+                    ? data.learningSummary as LearningSummary
+                    : {
+                        understood: "",
+                        needs_clarification: "",
+                    },
+
+            microPractice:
+                data.microPractice &&
+                    typeof data.microPractice === "object"
+                    ? data.microPractice as MicroPractice
+                    : {
+                        question: "",
+                        goal: "",
+                        hint: "",
+                    },
             tutorHistory: Array.isArray(data.tutorHistory)
                 ? data.tutorHistory.filter(
                     (item: any) =>
@@ -110,7 +142,12 @@ function readTutorCache(userId: string): TutorCache | null {
                 )
                 : [],
             tutorStage: stage as TutorCache["tutorStage"],
-            tutorRound: data.tutorRound === 2 ? 2 : 1,
+            tutorRound:
+                data.tutorRound === 2 ||
+                    data.tutorRound === 3 ||
+                    data.tutorRound === 4
+                    ? data.tutorRound
+                    : 1,
             tutorDemoMode: data.tutorDemoMode === true,
             inputType: input as TutorCache["inputType"],
             studyGoal:
@@ -119,6 +156,12 @@ function readTutorCache(userId: string): TutorCache | null {
                     : "",
             studyTasks: data.studyTasks,
             planCompleted: data.planCompleted === true,
+            planDemoMode:
+                data.planDemoMode === true
+                    ? true
+                    : data.planDemoMode === false
+                        ? false
+                        : null,
             microPracticeCompleted:
                 data.microPracticeCompleted === true,
         };
@@ -127,6 +170,7 @@ function readTutorCache(userId: string): TutorCache | null {
     }
 }
 
+/*
 // Demo 固定拆解，不宣稱已進行 AI 語意分析。
 function createDemoPlan(goal: string): StudyTask[] {
     return [
@@ -135,12 +179,15 @@ function createDemoPlan(goal: string): StudyTask[] {
         { id: 3, text: "用自己的話整理一個重點，記下下一個問題", completed: false },
     ];
 }
+*/
 
 type TutorReply = {
     message: string;
     question: string;
     conversation_end: boolean;
     demo_mode: boolean;
+    learning_summary: LearningSummary;
+    micro_practice: MicroPractice;
     posture_state: "listening" | "tutoring" | null;
 };
 
@@ -176,12 +223,47 @@ function readTutorReply(value: unknown): TutorReply {
                 : "伴讀服務回傳格式不正確。"
         );
     }
+    const learningSummary =
+        data.learning_summary &&
+            typeof data.learning_summary === "object"
+            ? data.learning_summary as Record<string, unknown>
+            : {};
+
+    const microPractice =
+        data.micro_practice &&
+            typeof data.micro_practice === "object"
+            ? data.micro_practice as Record<string, unknown>
+            : {};
     // 舊版 Demo API 尚未回傳 demo_mode，不能因此宣稱是真實 AI。
     return {
         message: data.message,
         question: typeof data.question === "string" ? data.question : "",
         conversation_end: data.conversation_end === true,
         demo_mode: data.demo_mode !== false,
+        learning_summary: {
+            understood:
+                typeof learningSummary.understood === "string"
+                    ? learningSummary.understood
+                    : "",
+            needs_clarification:
+                typeof learningSummary.needs_clarification === "string"
+                    ? learningSummary.needs_clarification
+                    : "",
+        },
+        micro_practice: {
+            question:
+                typeof microPractice.question === "string"
+                    ? microPractice.question
+                    : "",
+            goal:
+                typeof microPractice.goal === "string"
+                    ? microPractice.goal
+                    : "",
+            hint:
+                typeof microPractice.hint === "string"
+                    ? microPractice.hint
+                    : "",
+        },
         posture_state:
             data.posture_state === "listening" ||
             data.posture_state === "tutoring"
@@ -221,7 +303,7 @@ function Tutor() {
     const [tutorHistory, setTutorHistory] = useState<TutorMessage[]>([]);
     const [microPracticeCompleted, setMicroPracticeCompleted] = useState(false);
     const [tutorStage, setTutorStage] = useState<"idle" | "question" | "complete">("idle");
-    const [tutorRound, setTutorRound] = useState<1 | 2>(1);
+    const [tutorRound, setTutorRound] = useState<1 | 2 | 3 | 4>(1);
     const [tutorDemoMode, setTutorDemoMode] = useState(false);
     const [postureState, setPostureState] = useState<"listening" | "tutoring" | null>(null);
     const [listening, setListening] = useState(false);
@@ -253,6 +335,16 @@ function Tutor() {
         setTutorHistory([]);
         setAiMessage("");
         setAiQuestion("");
+        setLearningSummary({
+            understood: "",
+            needs_clarification: "",
+        });
+
+        setMicroPractice({
+            question: "",
+            goal: "",
+            hint: "",
+        });
         setTutorStage("idle");
         setTutorRound(1);
         setTutorDemoMode(false);
@@ -336,6 +428,16 @@ function Tutor() {
     const [question, setQuestion] = useState("");
     const [aiMessage, setAiMessage] = useState("");
     const [aiQuestion, setAiQuestion] = useState("");
+    const [learningSummary, setLearningSummary] = useState<LearningSummary>({
+        understood: "",
+        needs_clarification: "",
+    });
+
+    const [microPractice, setMicroPractice] = useState<MicroPractice>({
+        question: "",
+        goal: "",
+        hint: "",
+    });
     const [loading, setLoading] = useState(false);
     const [message, setMessage] = useState("");
 
@@ -345,6 +447,7 @@ function Tutor() {
     const [studyTasks, setStudyTasks] = useState<StudyTask[]>([]);
     const [planCompleted, setPlanCompleted] = useState(false);
     const [planMessage, setPlanMessage] = useState("");
+    const [planDemoMode, setPlanDemoMode] = useState<boolean | null>(null);
 
     useEffect(() => {
         const userId = localStorage.getItem("mindbridge_user_id");
@@ -364,6 +467,8 @@ function Tutor() {
             setTutorAnswer(cached.tutorAnswer);
             setAiMessage(cached.aiMessage);
             setAiQuestion(cached.aiQuestion);
+            setLearningSummary(cached.learningSummary);
+            setMicroPractice(cached.microPractice);
             setTutorHistory(cached.tutorHistory);
             setTutorStage(cached.tutorStage);
             setTutorRound(cached.tutorRound);
@@ -372,6 +477,7 @@ function Tutor() {
             setStudyGoal(cached.studyGoal);
             setStudyTasks(cached.studyTasks);
             setPlanCompleted(cached.planCompleted);
+            setPlanDemoMode(cached.planDemoMode);
             setMicroPracticeCompleted(
                 cached.microPracticeCompleted
             );
@@ -396,6 +502,8 @@ function Tutor() {
             tutorAnswer,
             aiMessage,
             aiQuestion,
+            learningSummary,
+            microPractice,
             tutorHistory,
             tutorStage,
             tutorRound,
@@ -404,6 +512,7 @@ function Tutor() {
             studyGoal,
             studyTasks,
             planCompleted,
+            planDemoMode,
             microPracticeCompleted,
         };
 
@@ -420,6 +529,8 @@ function Tutor() {
         tutorAnswer,
         aiMessage,
         aiQuestion,
+        learningSummary,
+        microPractice,
         tutorHistory,
         tutorStage,
         tutorRound,
@@ -428,18 +539,57 @@ function Tutor() {
         studyGoal,
         studyTasks,
         planCompleted,
+        planDemoMode,
         microPracticeCompleted,
     ]);
 
-    const createPlan = () => {
+    const createPlan = async () => {
         const goal = studyGoal.trim();
+
         if (!goal) {
             setPlanMessage("請先輸入這次想完成的學習目標。");
             return;
         }
-        setStudyTasks(createDemoPlan(goal));
-        setPlanCompleted(false);
-        setPlanMessage("");
+
+        try {
+            setPlanMessage("正在產生學習計畫……");
+
+            const response = await fetch("/api/tutor/plan", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                    goal,
+                    subject,
+                }),
+            });
+
+            const data = await response.json();
+
+            if (!response.ok || !data.success) {
+                throw new Error(data.message || "產生學習計畫失敗");
+            }
+
+            setStudyTasks(
+                data.tasks.map((task: { id: number; text: string }) => ({
+                    id: task.id,
+                    text: task.text,
+                    completed: false,
+                }))
+            );
+
+            setPlanCompleted(false);
+            setPlanDemoMode(data.demo_mode === true);
+            setPlanMessage(
+                data.demo_mode
+                    ? "目前使用 Demo 固定拆解。"
+                    : "AI 已為你產生學習計畫。"
+            );
+        } catch (error) {
+            console.error("Study Plan error:", error);
+            setPlanMessage("目前無法產生學習計畫，請稍後再試。");
+        }
     };
 
     const toggleTask = (id: number) => {
@@ -457,6 +607,7 @@ function Tutor() {
         setStudyTasks([]);
         setPlanCompleted(false);
         setPlanMessage("");
+        setPlanDemoMode(null);
     };
 
     const selectAnotherSubject = () => {
@@ -511,6 +662,8 @@ function Tutor() {
             if (requestId !== requestIdRef.current) return;
             setAiMessage(data.message);
             setAiQuestion(data.question);
+            setLearningSummary(data.learning_summary);
+            setMicroPractice(data.micro_practice);
             setTutorHistory([
                 {
                     role: "user",
@@ -530,7 +683,7 @@ function Tutor() {
         } catch (error) {
             if (requestId !== requestIdRef.current) return;
             console.error("Tutor error:", error);
-            setMessage(error instanceof Error ? error.message : "伴讀功能暫時無法使用。");
+            setMessage("橋寶暫時無法伴讀，請稍後再試。你輸入的題目已保留，可以重新開始。");
             setSubmittedQuestion("");
         } finally {
             if (requestId === requestIdRef.current) {
@@ -569,7 +722,8 @@ function Tutor() {
                     body: JSON.stringify({
                         message: answer,
                         input_type: inputType,
-                        stage: tutorRound === 1 ? "followup" : "followup2",
+                        stage: tutorRound === 4 ? "followup2" : "followup",
+                        tutor_round: tutorRound,
                         subject,
                         original_question: submittedQuestion,
                         tutor_question: aiQuestion,
@@ -595,6 +749,8 @@ function Tutor() {
             setTutorAnswer("");
             setAiMessage(data.message);
             setAiQuestion(data.question);
+            setLearningSummary(data.learning_summary);
+            setMicroPractice(data.micro_practice);
             setTutorHistory((prev) => [
                 ...prev,
                 {
@@ -611,8 +767,8 @@ function Tutor() {
             setTutorDemoMode(data.demo_mode);
             setPostureState(data.posture_state);
 
-            if (!data.conversation_end && tutorRound === 1) {
-                setTutorRound(2);
+            if (!data.conversation_end && tutorRound < 4) {
+                setTutorRound((tutorRound + 1) as 1 | 2 | 3 | 4);
             }
 
             setTutorStage(
@@ -623,9 +779,7 @@ function Tutor() {
 
             console.error("Tutor follow-up error:", error);
             setMessage(
-                error instanceof Error
-                    ? error.message
-                    : "伴讀功能暫時無法使用。"
+                "橋寶暫時無法回應，請稍後再試。你的回答已保留，可以重新送出。"
             );
         } finally {
             if (requestId === requestIdRef.current) {
@@ -708,7 +862,11 @@ function Tutor() {
                             </p>
                         </div>
                         <span className="rounded-full bg-violet-50 px-3 py-1 text-xs font-medium text-violet-700">
-                            Demo 固定拆解
+                            {planDemoMode === null
+                                ? "尚未產生計畫"
+                                : planDemoMode
+                                    ? "Demo 固定拆解"
+                                    : "AI 個人化拆解"}
                         </span>
                     </div>
 
@@ -868,7 +1026,7 @@ function Tutor() {
                                                 說說你的想法
                                             </label>
                                             <span className="rounded-full bg-violet-50 px-3 py-1 text-xs font-semibold text-violet-700">
-                                                引導第 {tutorRound} / 2 輪
+                                                引導第 {tutorRound} / 4 輪
                                             </span>
                                         </div>
                                         <textarea
@@ -925,13 +1083,23 @@ function Tutor() {
                                 )}
                                 <div className="rounded-3xl bg-white p-6 shadow-sm ring-1 ring-slate-200">
                                     <h2 className="font-bold text-slate-800">橋寶的觀念收斂</h2>
-                                    <p className="mt-3 leading-7 text-slate-700">
-                                        {aiMessage ||
-                                            "可以先對照課本或例題確認自己的理解，再把還不確定的地方記下來。"}
-                                    </p>
-                                    <p className="mt-2 text-xs leading-5 text-slate-400">
-                                        Demo 模式不判斷你的答案是否正確；正式 AI 串接前，請以課本、老師或可靠解答為準。
-                                    </p>
+                                    <div className="mt-3 space-y-4 leading-7 text-slate-700">
+                                        <div>
+                                            <h3 className="font-semibold text-emerald-700">已理解的觀念</h3>
+                                            <p className="mt-1 whitespace-pre-wrap">
+                                                {learningSummary.understood ||
+                                                    "這次尚未整理出已理解的觀念。"}
+                                            </p>
+                                        </div>
+
+                                        <div>
+                                            <h3 className="font-semibold text-orange-700">還需要釐清的地方</h3>
+                                            <p className="mt-1 whitespace-pre-wrap">
+                                                {learningSummary.needs_clarification ||
+                                                    "這次尚未整理出需要釐清的地方。"}
+                                            </p>
+                                        </div>
+                                    </div>
                                 </div>
                                 <div className="rounded-3xl bg-white p-6 shadow-sm ring-1 ring-slate-200">
                                     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -943,10 +1111,28 @@ function Tutor() {
                                         </span>
                                     </div>
 
-                                    <p className="mt-3 leading-7 text-slate-700">
-                                        從課本挑一題相近的基礎題，花約 5 分鐘試著完成，
-                                        再對照解答。若還有不確定的地方，記下來作為下一次提問。
-                                    </p>
+                                    <div className="mt-3 space-y-3 text-slate-700">
+                                        <div className="rounded-2xl bg-violet-50 p-4">
+                                            <p className="text-sm font-semibold text-violet-700">練習題目</p>
+                                            <p className="mt-2 whitespace-pre-wrap leading-7">
+                                                {microPractice.question || "這次尚未產生練習題。"}
+                                            </p>
+                                        </div>
+
+                                        <div>
+                                            <p className="text-sm font-semibold text-slate-600">練習目標</p>
+                                            <p className="mt-1 whitespace-pre-wrap leading-7">
+                                                {microPractice.goal || "這次尚未設定練習目標。"}
+                                            </p>
+                                        </div>
+
+                                        <div>
+                                            <p className="text-sm font-semibold text-slate-600">提示</p>
+                                            <p className="mt-1 whitespace-pre-wrap leading-7">
+                                                {microPractice.hint || "目前沒有額外提示。"}
+                                            </p>
+                                        </div>
+                                    </div>
 
                                     <label className="mt-5 flex cursor-pointer items-start gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4">
                                         <input

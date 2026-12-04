@@ -7,7 +7,8 @@ const methods = {
   checkin: { GET: /^\/[0-9a-f-]+$/i, POST: /^\/$/, PUT: /^\/[0-9a-f-]+$/i, DELETE: /^\/[0-9a-f-]+$/i },
   conversation: { GET: /^\/current$/, POST: /^\/$/, DELETE: /^\/history$/ },
   analysis: { POST: /^\/$/ },
-  tutor: { POST: /^\/$/ },
+  export: { GET: /^\/$/ },
+  tutor: { POST: /^\/(?:plan)?$/ },
 };
 
 // Deny unknown routes, methods and legacy identity issuance by default.

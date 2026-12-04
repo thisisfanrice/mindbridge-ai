@@ -7,6 +7,7 @@ const authorizeApi = require("./middleware/authorizeApi");
 const tutorRouter = require("./routes/tutor");
 const conversationRouter = require("./routes/conversation");
 const checkinRouter = require("./routes/checkin");
+const exportRouter = require("./routes/export");
 
 const analysisRoutes = require("./routes/analysis");
 const profileRoutes = require("./routes/profile");
@@ -57,6 +58,7 @@ app.use("/api/session", sessionRouter);
 app.use("/api", authorizeApi);
 app.use("/api/conversation", conversationRouter);
 app.use("/api/checkin", checkinRouter);
+app.use("/api/export", exportRouter);
 
 app.use("/api/analysis", analysisRoutes);
 app.use("/api/profile", profileRoutes);
